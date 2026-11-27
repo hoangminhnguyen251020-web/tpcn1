@@ -1,0 +1,10 @@
+{
+  "name": "Remix Remix Quản lý vận hành TPCN",
+  "description": "Hệ thống quản lý quầy hàng Thực Phẩm Công Nghệ ST1",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

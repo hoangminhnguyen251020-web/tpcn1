@@ -1,0 +1,518 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account with email PII, role, and per-module permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff", "pending"] },
+        "isActive": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "adminUids": { "type": "array" },
+        "phoneNumber": { "type": "string", "maxLength": 20, "pattern": "^([0-9+\\- ().]{7,20})?$" },
+        "avatarUrl": { "type": "string", "maxLength": 200000 },
+        "syncEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "gender": { "type": "string", "enum": ["male", "female", "other", ""] },
+        "address": { "type": "string", "maxLength": 240 },
+        "idNumber": { "type": "string", "maxLength": 32 },
+        "joinDate": { "type": "string", "maxLength": 10 },
+        "employmentType": { "type": "string", "enum": ["fulltime", "parttime", "probation", "seasonal", ""] },
+        "workStatus": { "type": "string", "enum": ["working", "on_leave", "resigned", ""] },
+        "emergencyContactName": { "type": "string", "maxLength": 100 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 20, "pattern": "^([0-9+\\- ().]{7,20})?$" },
+        "hrNotes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "isActive", "permissions", "adminUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Authoritative admin role marker document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "EmailInvite": {
+      "title": "EmailInvite",
+      "description": "Admin-managed pre-authorization and RBAC permission template by email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff"] },
+        "isActive": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "adminUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "department", "position", "role", "isActive", "permissions", "adminUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StaffDirectory": {
+      "title": "StaffDirectory",
+      "description": "Non-PII staff directory for scheduling, plans, and attendance displays.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff"] },
+        "isActive": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "avatarUrl": { "type": "string", "maxLength": 200000 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "employmentType": { "type": "string", "enum": ["fulltime", "parttime", "probation", "seasonal", ""] },
+        "joinDate": { "type": "string", "maxLength": 10 },
+        "workStatus": { "type": "string", "enum": ["working", "on_leave", "resigned", ""] },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "department", "position", "role", "isActive", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Central workspace membership and root admin email configuration for team access synchronization.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "rootAdminEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "adminUids", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ShiftRegistration": {
+      "title": "ShiftRegistration",
+      "description": "Staff shift registration request for upcoming work schedules.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "shiftType": { "type": "string", "enum": ["ca_sang", "hanh_chinh", "ca_chieu", "do", "al", "ph", "nb", "parttime_1700", "parttime_1730", "parttime_1800", "ca_toi"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "staffName", "department", "date", "shiftType", "note", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WorkSchedule": {
+      "title": "WorkSchedule",
+      "description": "Official published shift schedule created from aggregated staff registrations.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "shiftType": { "type": "string", "enum": ["ca_sang", "hanh_chinh", "ca_chieu", "do", "al", "ph", "nb", "parttime_1700", "parttime_1730", "parttime_1800", "ca_toi"] },
+        "startTime": { "type": "string", "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "endTime": { "type": "string", "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "isPublished": { "type": "boolean" },
+        "sourceRegId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "isTrucDam": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "staffName", "department", "date", "shiftType", "startTime", "endTime", "isPublished", "sourceRegId", "note", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Attendance check-in/check-out records linked to official work schedules or unscheduled actual-time shifts ('unscheduled').",
+      "type": "object",
+      "properties": {
+        "scheduleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "shiftType": { "type": "string", "enum": ["ca_sang", "hanh_chinh", "ca_chieu", "do", "al", "ph", "nb", "parttime_1700", "parttime_1730", "parttime_1800", "ca_toi", "ca_thuc_te"] },
+        "scheduledStart": { "type": "string", "maxLength": 5 },
+        "scheduledEnd": { "type": "string", "maxLength": 5 },
+        "checkInTime": { "type": "string", "maxLength": 40 },
+        "checkOutTime": { "type": "string", "maxLength": 40 },
+        "workedMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["checked_in", "on_time", "late", "early_leave", "completed", "absent"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scheduleId", "staffUid", "staffName", "department", "date", "shiftType", "scheduledStart", "scheduledEnd", "checkInTime", "checkOutTime", "workedMinutes", "status", "note", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "OperationalPlan": {
+      "title": "OperationalPlan",
+      "description": "Operational plan with milestones, progress tracking, and effectiveness KPIs.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 100 },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "progress": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "in_progress", "completed", "overdue", "cancelled"] },
+        "kpiTarget": { "type": "string", "maxLength": 160 },
+        "kpiActual": { "type": "string", "maxLength": 160 },
+        "milestones": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "department", "assigneeUid", "assigneeName", "startDate", "dueDate", "priority", "progress", "status", "kpiTarget", "kpiActual", "milestones", "notes", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "BarcodeBatch": {
+      "title": "BarcodeBatch",
+      "description": "Product barcode record grouped by lot/batch for scanning and batch export.",
+      "type": "object",
+      "properties": {
+        "batchCode": { "type": "string", "maxLength": 64 },
+        "productCode": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barcodeFormat": { "type": "string", "enum": ["CODE128", "EAN13"] },
+        "productName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "mfgDate": { "type": "string", "maxLength": 10 },
+        "expDate": { "type": "string", "maxLength": 10 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "scanCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["batchCode", "productCode", "barcode", "barcodeFormat", "productName", "category", "unit", "quantity", "mfgDate", "expDate", "supplierName", "scanCount", "notes", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReturnCase": {
+      "title": "ReturnCase",
+      "description": "Product return and supplier claim tracking record.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "productContent": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "returnPolicyDetail": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "supplier_processing", "collected", "completed", "rejected"] },
+        "reportDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "processingTime": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "staffName", "supplierName", "productContent", "returnPolicyDetail", "status", "reportDate", "notes", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PromotionItem": {
+      "title": "PromotionItem",
+      "description": "Promotional campaign SKU tracking linked to Data Warehouse catalog with auto promo price calculation.",
+      "type": "object",
+      "properties": {
+        "stt": { "type": "number" },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 100 },
+        "campaignName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "productCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "expiryDate": { "type": "string", "maxLength": 10 },
+        "proposedQty": { "type": "number" },
+        "actualQty": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "promoPrice": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "isParallelPromo": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "completed", "paused"] },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignName", "startDate", "endDate", "productCode", "barcode", "productName", "unit", "proposedQty", "actualQty", "discountPercent", "sellingPrice", "promoPrice", "notes", "status", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ExpiryItem": {
+      "title": "ExpiryItem",
+      "description": "Product expiration tracking linked to Data Warehouse catalog and supplier return policy.",
+      "type": "object",
+      "properties": {
+        "stt": { "type": "number" },
+        "systemSupplierName": { "type": "string", "maxLength": 160 },
+        "productCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "batchCode": { "type": "string", "maxLength": 64 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "mfgDate": { "type": "string", "maxLength": 10 },
+        "expiryDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "returnPolicy": { "type": "string", "maxLength": 600 },
+        "returnStatus": { "type": "string", "enum": ["none", "pending_return", "returning", "returned", "disposed"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "assigneeName": { "type": "string", "maxLength": 100 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productCode", "barcode", "productName", "category", "batchCode", "unit", "quantity", "expiryDate", "supplierName", "returnStatus", "notes", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TrainingSop": {
+      "title": "TrainingSop",
+      "description": "Category-specific SOP and staff training procedure with step-by-step tracking.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetRole": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "steps": { "type": "array" },
+        "keyNotes": { "type": "string", "maxLength": 800 },
+        "referenceUrl": { "type": "string", "maxLength": 300 },
+        "acknowledgedUids": { "type": "array" },
+        "isPublished": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "targetRole", "summary", "steps", "keyNotes", "referenceUrl", "acknowledgedUids", "isPublished", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ScheduleMatrixConfig": {
+      "title": "ScheduleMatrixConfig",
+      "description": "Shared weekly schedule matrix staff visibility and ordering synchronized across all workspace members.",
+      "type": "object",
+      "properties": {
+        "sortMode": { "type": "string", "enum": ["custom", "name_asc", "name_desc", "position_asc", "shifts_desc"] },
+        "customOrder": { "type": "array" },
+        "hiddenUids": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sortMode", "customOrder", "hiddenUids", "memberUids", "createdBy", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "CustomerFeedbackTracker": {
+      "title": "CustomerFeedbackTracker",
+      "description": "Tracking record of staff customer feedback submissions (1 or more feedbacks per submission) with real-time timestamp and count.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "submittedDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "submittedCount": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "staffName", "department", "position", "submittedDate", "submittedCount", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CustomerFeedback": {
+      "title": "CustomerFeedback",
+      "description": "Detailed customer feedback on product or service quality with optional compressed product photo, visible only to managers.",
+      "type": "object",
+      "properties": {
+        "trackerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "submittedDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "slotIndex": { "type": "number" },
+        "category": { "type": "string", "enum": ["product", "service"] },
+        "productName": { "type": "string", "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "imageDataUrl": { "type": "string", "maxLength": 500000 },
+        "status": { "type": "string", "enum": ["new", "reviewed"] },
+        "managerNote": { "type": "string", "maxLength": 400 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackerId", "staffUid", "staffName", "department", "position", "submittedDate", "slotIndex", "category", "productName", "content", "imageDataUrl", "status", "managerNote", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReturnUpdateNotice": {
+      "title": "ReturnUpdateNotice",
+      "description": "Shared real-time timestamp notification triggered when updating the Returns tracking table.",
+      "type": "object",
+      "properties": {
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedByUid", "updatedByName", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CatalogProduct": {
+      "title": "CatalogProduct",
+      "description": "Product catalog entry in the Data Warehouse with SKU, barcode, name, unit, selling price, and supplier.",
+      "type": "object",
+      "properties": {
+        "stt": { "type": "number" },
+        "productCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "sellingPrice": { "type": "number" },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stt", "productCode", "barcode", "productName", "unit", "sellingPrice", "supplierName", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SupplierReturnPolicy": {
+      "title": "SupplierReturnPolicy",
+      "description": "Supplier return policy entry keyed by system supplier name (Tên NCC HT) in the Data Warehouse.",
+      "type": "object",
+      "properties": {
+        "stt": { "type": "number" },
+        "category": { "type": "string", "maxLength": 120 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "systemSupplierName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "returnPolicy": { "type": "string", "maxLength": 600 },
+        "memberUids": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stt", "category", "supplierName", "systemSupplierName", "productName", "returnPolicy", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private RBAC user account with email PII."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin authorization marker documents."
+    },
+    "/emailInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/EmailInvite" },
+      "description": "Pre-authorized staff email permissions."
+    },
+    "/staffDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/StaffDirectory" },
+      "description": "Non-PII staff display directory."
+    },
+    "/workspaceMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "Workspace bounded member and admin UID synchronization."
+    },
+    "/shiftRegistrations/{regId}": {
+      "schema": { "$ref": "#/entities/ShiftRegistration" },
+      "description": "Staff shift registrations."
+    },
+    "/workSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/WorkSchedule" },
+      "description": "Published and assigned work schedules."
+    },
+    "/attendanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "Attendance check-in/out logs linked to schedules."
+    },
+    "/operationalPlans/{planId}": {
+      "schema": { "$ref": "#/entities/OperationalPlan" },
+      "description": "Operational plans, milestones, and KPI reports."
+    },
+    "/barcodeBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/BarcodeBatch" },
+      "description": "Scanned and batch-exported product barcodes."
+    },
+    "/returnCases/{caseId}": {
+      "schema": { "$ref": "#/entities/ReturnCase" },
+      "description": "Product return tracking and supplier policies."
+    },
+    "/promotions/{promoId}": {
+      "schema": { "$ref": "#/entities/PromotionItem" },
+      "description": "Promotional program SKU tracking."
+    },
+    "/expiryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ExpiryItem" },
+      "description": "Expiration date tracking by category."
+    },
+    "/trainingSops/{sopId}": {
+      "schema": { "$ref": "#/entities/TrainingSop" },
+      "description": "Category SOPs and staff training workflows."
+    },
+    "/scheduleConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/ScheduleMatrixConfig" },
+      "description": "Workspace-wide weekly schedule matrix staff visibility and display order."
+    },
+    "/customerFeedbackTrackers/{trackerId}": {
+      "schema": { "$ref": "#/entities/CustomerFeedbackTracker" },
+      "description": "Non-sensitive tracking log of staff customer feedback submissions."
+    },
+    "/customerFeedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/CustomerFeedback" },
+      "description": "Customer feedback items with product/service details and images restricted to feedback managers."
+    },
+    "/returnUpdateNotices/{noticeId}": {
+      "schema": { "$ref": "#/entities/ReturnUpdateNotice" },
+      "description": "Shared real-time update timestamp notification for the Returns tracking table."
+    },
+    "/catalogProducts/{productId}": {
+      "schema": { "$ref": "#/entities/CatalogProduct" },
+      "description": "Data Warehouse product catalog records with incremental price/new-SKU sync."
+    },
+    "/supplierPolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/SupplierReturnPolicy" },
+      "description": "Data Warehouse supplier return policy records keyed by Tên NCC HT."
+    }
+  }
+}

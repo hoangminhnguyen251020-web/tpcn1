@@ -1,0 +1,1187 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function defaultRootAdminEmail() {
+      return 'hoangminhnguyen251020@gmail.com';
+    }
+
+    function currentRootAdminEmail() {
+      return (
+        exists(/databases/$(database)/documents/workspaceMeta/main) &&
+        ('rootAdminEmail' in get(/databases/$(database)/documents/workspaceMeta/main).data) &&
+        get(/databases/$(database)/documents/workspaceMeta/main).data.rootAdminEmail is string &&
+        get(/databases/$(database)/documents/workspaceMeta/main).data.rootAdminEmail.size() > 0
+      )
+        ? get(/databases/$(database)/documents/workspaceMeta/main).data.rootAdminEmail.lower()
+        : defaultRootAdminEmail();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == currentRootAdminEmail();
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.isActive == true &&
+            get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.role == 'admin'
+          )
+        )
+      );
+    }
+
+    function isActiveMember() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.isActive == true &&
+        get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.role != 'pending'
+      );
+    }
+
+    function hasModulePerm(mod, levels) {
+      return isAdmin() || (
+        isActiveMember() &&
+        mod in get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.permissions &&
+        get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.permissions[mod] in levels
+      );
+    }
+
+    function hasWarehousePerm(levels) {
+      return isAdmin() || (
+        isActiveMember() && (
+          ('warehouse' in get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.permissions &&
+            get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.permissions.warehouse in levels) ||
+          (!('warehouse' in get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.permissions) &&
+            'view' in levels)
+        )
+      );
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptDateStr(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isValidTimeStr(val) {
+      return val is string && val.size() == 5 && val.matches('^[0-9]{2}:[0-9]{2}$');
+    }
+
+    function isValidUidList(arr, minLen, maxLen) {
+      return arr is list && arr.size() >= minLen && arr.size() <= maxLen && (
+        arr.size() == 0 || isValidId(arr[0])
+      );
+    }
+
+    function isValidStringList(arr, maxLen, maxItemLen) {
+      return arr is list && arr.size() <= maxLen && (
+        arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen)
+      );
+    }
+
+    function isValidPermMap(perms) {
+      return perms is map &&
+        perms.keys().hasAll(['schedule', 'plans', 'barcode', 'rbac', 'attendance', 'returns', 'promotions', 'expiry', 'training']) &&
+        perms.keys().hasOnly(['schedule', 'plans', 'barcode', 'rbac', 'attendance', 'returns', 'promotions', 'expiry', 'training', 'feedback', 'staff', 'warehouse']) &&
+        perms.schedule in ['none', 'view', 'edit', 'manage'] &&
+        perms.plans in ['none', 'view', 'edit', 'manage'] &&
+        perms.barcode in ['none', 'view', 'edit', 'manage'] &&
+        perms.rbac in ['none', 'view', 'edit', 'manage'] &&
+        perms.attendance in ['none', 'view', 'edit', 'manage'] &&
+        perms.returns in ['none', 'view', 'edit', 'manage'] &&
+        perms.promotions in ['none', 'view', 'edit', 'manage'] &&
+        perms.expiry in ['none', 'view', 'edit', 'manage'] &&
+        perms.training in ['none', 'view', 'edit', 'manage'] &&
+        (!('feedback' in perms) || perms.feedback in ['none', 'view', 'edit', 'manage']) &&
+        (!('staff' in perms) || perms.staff in ['none', 'view', 'edit', 'manage']) &&
+        (!('warehouse' in perms) || perms.warehouse in ['none', 'view', 'edit', 'manage']);
+    }
+
+    function isValidCreatedTimestamps(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function isValidUpdatedTimestamps() {
+      return incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time;
+    }
+
+    function emailInviteDocId() {
+      return request.auth.token.email.lower().replace('[^a-zA-Z0-9_\\-]', '_');
+    }
+
+    function isValidPhoneStr(val) {
+      return val is string &&
+        val.size() <= 20 &&
+        (val.size() == 0 || val.matches('^[0-9+\\-\\s().]{7,20}$'));
+    }
+
+    function isValidSyncEmail(val) {
+      return val is string &&
+        val.size() <= 160 &&
+        (val.size() == 0 || val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'));
+    }
+
+    function isValidAvatarUrl(val) {
+      return val is string &&
+        val.size() <= 200000 &&
+        (
+          val.size() == 0 ||
+          (val.size() >= 8 && val[0:8] == 'https://') ||
+          (val.size() >= 23 && val[0:23] == 'data:image/jpeg;base64,') ||
+          (val.size() >= 22 && val[0:22] == 'data:image/png;base64,') ||
+          (val.size() >= 23 && val[0:23] == 'data:image/webp;base64,')
+        );
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // =========================================================================
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'phoneNumber', 'avatarUrl', 'syncEmail', 'birthDate', 'gender', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidStr(data.email, 3, 160) &&
+        isValidStr(data.displayName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.position, 0, 80) &&
+        data.role in ['admin', 'manager', 'staff', 'pending'] &&
+        data.isActive is bool &&
+        isValidPermMap(data.permissions) &&
+        isValidUidList(data.adminUids, 0, 10) &&
+        (!('phoneNumber' in data) || isValidPhoneStr(data.phoneNumber)) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        (!('syncEmail' in data) || isValidSyncEmail(data.syncEmail)) &&
+        (!('birthDate' in data) || isValidOptDateStr(data.birthDate)) &&
+        (!('gender' in data) || data.gender in ['male', 'female', 'other', '']) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmailInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidStr(data.email, 3, 160) &&
+        isValidStr(data.displayName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.position, 0, 80) &&
+        data.role in ['admin', 'manager', 'staff'] &&
+        data.isActive is bool &&
+        isValidPermMap(data.permissions) &&
+        isValidUidList(data.adminUids, 1, 10) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectory(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'department', 'position', 'role', 'isActive', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'department', 'position', 'role', 'isActive', 'memberUids', 'avatarUrl', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidStr(data.displayName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.position, 0, 80) &&
+        data.role in ['admin', 'manager', 'staff'] &&
+        data.isActive is bool &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceMeta(data) {
+      return data.keys().hasAll(['memberUids', 'adminUids', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['memberUids', 'adminUids', 'rootAdminEmail', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidUidList(data.adminUids, 1, 10) &&
+        (!('rootAdminEmail' in data) || isValidStr(data.rootAdminEmail, 0, 160)) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShiftRegistration(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'department', 'date', 'shiftType', 'note', 'status', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffUid', 'staffName', 'department', 'date', 'shiftType', 'note', 'status', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.staffUid) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidDateStr(data.date) &&
+        data.shiftType in ['ca_sang', 'hanh_chinh', 'ca_chieu', 'do', 'al', 'ph', 'nb', 'parttime_1700', 'parttime_1730', 'parttime_1800', 'ca_toi'] &&
+        isValidStr(data.note, 0, 300) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkSchedule(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'department', 'date', 'shiftType', 'startTime', 'endTime', 'isPublished', 'sourceRegId', 'note', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffUid', 'staffName', 'department', 'date', 'shiftType', 'startTime', 'endTime', 'isPublished', 'sourceRegId', 'note', 'isTrucDam', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.staffUid) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidDateStr(data.date) &&
+        data.shiftType in ['ca_sang', 'hanh_chinh', 'ca_chieu', 'do', 'al', 'ph', 'nb', 'parttime_1700', 'parttime_1730', 'parttime_1800', 'ca_toi'] &&
+        isValidTimeStr(data.startTime) &&
+        isValidTimeStr(data.endTime) &&
+        data.isPublished is bool &&
+        isValidStr(data.sourceRegId, 0, 128) &&
+        isValidStr(data.note, 0, 300) &&
+        (!('isTrucDam' in data) || data.isTrucDam is bool) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLog(data) {
+      return data.keys().hasAll(['scheduleId', 'staffUid', 'staffName', 'department', 'date', 'shiftType', 'scheduledStart', 'scheduledEnd', 'checkInTime', 'checkOutTime', 'workedMinutes', 'status', 'note', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['scheduleId', 'staffUid', 'staffName', 'department', 'date', 'shiftType', 'scheduledStart', 'scheduledEnd', 'checkInTime', 'checkOutTime', 'workedMinutes', 'status', 'note', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.scheduleId) &&
+        isValidId(data.staffUid) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidDateStr(data.date) &&
+        data.shiftType in ['ca_sang', 'hanh_chinh', 'ca_chieu', 'do', 'al', 'ph', 'nb', 'parttime_1700', 'parttime_1730', 'parttime_1800', 'ca_toi', 'ca_thuc_te'] &&
+        isValidTimeStr(data.scheduledStart) &&
+        isValidTimeStr(data.scheduledEnd) &&
+        isValidStr(data.checkInTime, 0, 40) &&
+        isValidStr(data.checkOutTime, 0, 40) &&
+        data.workedMinutes is number && data.workedMinutes >= 0 && data.workedMinutes <= 1440 &&
+        data.status in ['checked_in', 'on_time', 'late', 'early_leave', 'completed', 'absent'] &&
+        isValidStr(data.note, 0, 300) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOperationalPlan(data) {
+      return data.keys().hasAll(['title', 'category', 'department', 'assigneeUid', 'assigneeName', 'startDate', 'dueDate', 'priority', 'progress', 'status', 'kpiTarget', 'kpiActual', 'milestones', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'department', 'assigneeUid', 'assigneeName', 'startDate', 'dueDate', 'priority', 'progress', 'status', 'kpiTarget', 'kpiActual', 'milestones', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidStr(data.title, 1, 160) &&
+        isValidStr(data.category, 1, 80) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.assigneeUid, 0, 128) &&
+        isValidStr(data.assigneeName, 1, 100) &&
+        isValidOptDateStr(data.startDate) &&
+        isValidOptDateStr(data.dueDate) &&
+        data.priority in ['low', 'medium', 'high', 'urgent'] &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.status in ['draft', 'in_progress', 'completed', 'overdue', 'cancelled'] &&
+        isValidStr(data.kpiTarget, 0, 160) &&
+        isValidStr(data.kpiActual, 0, 160) &&
+        isValidStringList(data.milestones, 20, 200) &&
+        isValidStr(data.notes, 0, 500) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBarcodeBatch(data) {
+      return data.keys().hasAll(['batchCode', 'productCode', 'barcode', 'barcodeFormat', 'productName', 'category', 'unit', 'quantity', 'mfgDate', 'expDate', 'supplierName', 'scanCount', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['batchCode', 'productCode', 'barcode', 'barcodeFormat', 'productName', 'category', 'unit', 'quantity', 'mfgDate', 'expDate', 'supplierName', 'scanCount', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidStr(data.batchCode, 0, 64) &&
+        isValidStr(data.productCode, 0, 64) &&
+        isValidStr(data.barcode, 1, 64) &&
+        data.barcodeFormat in ['CODE128', 'EAN13'] &&
+        isValidStr(data.productName, 0, 160) &&
+        isValidStr(data.category, 0, 80) &&
+        isValidStr(data.unit, 0, 40) &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
+        isValidOptDateStr(data.mfgDate) &&
+        isValidOptDateStr(data.expDate) &&
+        isValidStr(data.supplierName, 0, 120) &&
+        data.scanCount is number && data.scanCount >= 0 && data.scanCount <= 1000000 &&
+        isValidStr(data.notes, 0, 300) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReturnCase(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'supplierName', 'productContent', 'returnPolicyDetail', 'status', 'reportDate', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffUid', 'staffName', 'supplierName', 'productContent', 'returnPolicyDetail', 'status', 'reportDate', 'processingTime', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidStr(data.staffUid, 0, 128) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.supplierName, 1, 140) &&
+        isValidStr(data.productContent, 1, 400) &&
+        isValidStr(data.returnPolicyDetail, 1, 600) &&
+        data.status in ['pending', 'supplier_processing', 'collected', 'completed', 'rejected'] &&
+        isValidDateStr(data.reportDate) &&
+        (!('processingTime' in data) || isValidStr(data.processingTime, 0, 64)) &&
+        isValidStr(data.notes, 0, 400) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromotionItem(data) {
+      return data.keys().hasAll(['campaignName', 'startDate', 'endDate', 'productCode', 'barcode', 'productName', 'unit', 'proposedQty', 'actualQty', 'discountPercent', 'sellingPrice', 'promoPrice', 'notes', 'status', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['stt', 'assigneeUid', 'assigneeName', 'campaignName', 'startDate', 'endDate', 'productCode', 'barcode', 'productName', 'unit', 'expiryDate', 'proposedQty', 'actualQty', 'discountPercent', 'sellingPrice', 'promoPrice', 'notes', 'isParallelPromo', 'status', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        (!('stt' in data) || (data.stt is number && data.stt >= 0 && data.stt <= 1000000)) &&
+        (!('assigneeUid' in data) || isValidStr(data.assigneeUid, 0, 128)) &&
+        (!('assigneeName' in data) || isValidStr(data.assigneeName, 0, 100)) &&
+        isValidStr(data.campaignName, 1, 140) &&
+        isValidOptDateStr(data.startDate) &&
+        isValidOptDateStr(data.endDate) &&
+        isValidStr(data.productCode, 1, 64) &&
+        isValidStr(data.barcode, 0, 64) &&
+        isValidStr(data.productName, 1, 200) &&
+        isValidStr(data.unit, 0, 40) &&
+        (!('expiryDate' in data) || isValidOptDateStr(data.expiryDate)) &&
+        data.proposedQty is number && data.proposedQty >= 0 && data.proposedQty <= 10000000 &&
+        data.actualQty is number && data.actualQty >= 0 && data.actualQty <= 10000000 &&
+        data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100 &&
+        data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 1000000000 &&
+        data.promoPrice is number && data.promoPrice >= 0 && data.promoPrice <= 1000000000 &&
+        isValidStr(data.notes, 0, 400) &&
+        (!('isParallelPromo' in data) || data.isParallelPromo is bool) &&
+        data.status in ['active', 'completed', 'paused'] &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpiryItem(data) {
+      return data.keys().hasAll(['productCode', 'barcode', 'productName', 'category', 'batchCode', 'unit', 'quantity', 'expiryDate', 'supplierName', 'returnStatus', 'notes', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['stt', 'systemSupplierName', 'productCode', 'barcode', 'productName', 'category', 'batchCode', 'unit', 'quantity', 'mfgDate', 'expiryDate', 'supplierName', 'returnPolicy', 'returnStatus', 'notes', 'assigneeName', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        (!('stt' in data) || (data.stt is number && data.stt >= 0 && data.stt <= 1000000)) &&
+        (!('systemSupplierName' in data) || isValidStr(data.systemSupplierName, 0, 160)) &&
+        isValidStr(data.productCode, 1, 64) &&
+        isValidStr(data.barcode, 0, 64) &&
+        isValidStr(data.productName, 1, 200) &&
+        isValidStr(data.category, 1, 80) &&
+        isValidStr(data.batchCode, 0, 64) &&
+        isValidStr(data.unit, 0, 40) &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 10000000 &&
+        (!('mfgDate' in data) || isValidOptDateStr(data.mfgDate)) &&
+        isValidDateStr(data.expiryDate) &&
+        isValidStr(data.supplierName, 0, 160) &&
+        (!('returnPolicy' in data) || isValidStr(data.returnPolicy, 0, 600)) &&
+        data.returnStatus in ['none', 'pending_return', 'returning', 'returned', 'disposed'] &&
+        isValidStr(data.notes, 0, 400) &&
+        (!('assigneeName' in data) || isValidStr(data.assigneeName, 0, 100)) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrainingSop(data) {
+      return data.keys().hasAll(['title', 'category', 'targetRole', 'summary', 'steps', 'keyNotes', 'referenceUrl', 'acknowledgedUids', 'isPublished', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'targetRole', 'summary', 'steps', 'keyNotes', 'referenceUrl', 'acknowledgedUids', 'isPublished', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidStr(data.title, 1, 160) &&
+        isValidStr(data.category, 1, 80) &&
+        isValidStr(data.targetRole, 0, 80) &&
+        isValidStr(data.summary, 0, 500) &&
+        isValidStringList(data.steps, 30, 400) &&
+        isValidStr(data.keyNotes, 0, 800) &&
+        isValidStr(data.referenceUrl, 0, 300) &&
+        isValidUidList(data.acknowledgedUids, 0, 50) &&
+        data.isPublished is bool &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleConfig(data) {
+      return data.keys().hasAll(['sortMode', 'customOrder', 'hiddenUids', 'memberUids', 'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['sortMode', 'customOrder', 'hiddenUids', 'memberUids', 'createdBy', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+        data.sortMode in ['custom', 'name_asc', 'name_desc', 'position_asc', 'shifts_desc'] &&
+        isValidUidList(data.customOrder, 0, 100) &&
+        isValidUidList(data.hiddenUids, 0, 100) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        isValidStr(data.updatedByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerFeedbackTracker(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'department', 'position', 'submittedDate', 'submittedCount', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffUid', 'staffName', 'department', 'position', 'submittedDate', 'submittedCount', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.staffUid) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.position, 0, 80) &&
+        isValidDateStr(data.submittedDate) &&
+        data.submittedCount is number && data.submittedCount >= 1 && data.submittedCount <= 20 &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerFeedback(data) {
+      return data.keys().hasAll(['trackerId', 'staffUid', 'staffName', 'department', 'position', 'submittedDate', 'slotIndex', 'category', 'productName', 'content', 'imageDataUrl', 'status', 'managerNote', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['trackerId', 'staffUid', 'staffName', 'department', 'position', 'submittedDate', 'slotIndex', 'category', 'productName', 'content', 'imageDataUrl', 'status', 'managerNote', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.trackerId) &&
+        isValidId(data.staffUid) &&
+        isValidStr(data.staffName, 1, 100) &&
+        isValidStr(data.department, 0, 80) &&
+        isValidStr(data.position, 0, 80) &&
+        isValidDateStr(data.submittedDate) &&
+        data.slotIndex is number && data.slotIndex >= 1 && data.slotIndex <= 20 &&
+        data.category in ['product', 'service'] &&
+        isValidStr(data.productName, 0, 140) &&
+        isValidStr(data.content, 1, 1000) &&
+        data.imageDataUrl is string && data.imageDataUrl.size() <= 500000 &&
+        data.status in ['new', 'reviewed'] &&
+        isValidStr(data.managerNote, 0, 400) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReturnUpdateNotice(data) {
+      return data.keys().hasAll(['updatedByUid', 'updatedByName', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['updatedByUid', 'updatedByName', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.updatedByUid) &&
+        isValidStr(data.updatedByName, 1, 100) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogProduct(data) {
+      return data.keys().hasAll(['stt', 'productCode', 'barcode', 'productName', 'unit', 'sellingPrice', 'supplierName', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['stt', 'productCode', 'barcode', 'productName', 'unit', 'sellingPrice', 'supplierName', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.stt is number && data.stt >= 0 && data.stt <= 1000000 &&
+        isValidStr(data.productCode, 1, 64) &&
+        isValidStr(data.barcode, 0, 64) &&
+        isValidStr(data.productName, 1, 200) &&
+        isValidStr(data.unit, 0, 40) &&
+        data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 1000000000 &&
+        isValidStr(data.supplierName, 0, 160) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupplierPolicy(data) {
+      return data.keys().hasAll(['stt', 'category', 'supplierName', 'systemSupplierName', 'productName', 'returnPolicy', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['stt', 'category', 'supplierName', 'systemSupplierName', 'productName', 'returnPolicy', 'memberUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.stt is number && data.stt >= 0 && data.stt <= 1000000 &&
+        isValidStr(data.category, 0, 120) &&
+        isValidStr(data.supplierName, 0, 160) &&
+        isValidStr(data.systemSupplierName, 1, 160) &&
+        isValidStr(data.productName, 0, 240) &&
+        isValidStr(data.returnPolicy, 0, 600) &&
+        isValidUidList(data.memberUids, 1, 50) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // 1. User Accounts (PII isolated: email restricted to owner or admin)
+    match /userAccounts/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || hasModulePerm('rbac', ['manage']));
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.uid == request.auth.uid ||
+          request.auth.uid in resource.data.adminUids
+        )
+      );
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserAccount(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdBy == request.auth.uid && (
+          (isBootstrappedAdmin() && request.auth.uid == userId && incoming().role == 'admin' && incoming().isActive == true) ||
+          isAdmin() ||
+          (hasModulePerm('rbac', ['manage']) && incoming().role in ['manager', 'staff', 'pending']) ||
+          (
+            request.auth.uid == userId &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())) &&
+            get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.isActive == true &&
+            incoming().role == get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.role &&
+            incoming().permissions == get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.permissions &&
+            incoming().isActive == true
+          ) ||
+          (
+            request.auth.uid == userId &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().role == 'pending' &&
+            incoming().isActive == false &&
+            incoming().permissions.schedule == 'none' &&
+            incoming().permissions.plans == 'none' &&
+            incoming().permissions.barcode == 'none' &&
+            incoming().permissions.rbac == 'none' &&
+            incoming().permissions.attendance == 'none' &&
+            incoming().permissions.returns == 'none' &&
+            incoming().permissions.promotions == 'none' &&
+            incoming().permissions.expiry == 'none' &&
+            incoming().permissions.training == 'none' &&
+            (!('feedback' in incoming().permissions) || incoming().permissions.feedback == 'none') &&
+            (!('staff' in incoming().permissions) || incoming().permissions.staff == 'none') &&
+            (!('warehouse' in incoming().permissions) || incoming().permissions.warehouse == 'none')
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserAccount(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email && (
+          (isAdmin() &&
+            (existing().email.lower() != currentRootAdminEmail() || isBootstrappedAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'phoneNumber', 'avatarUrl', 'syncEmail', 'birthDate', 'gender', 'updatedAt'])) ||
+          (hasModulePerm('rbac', ['manage']) &&
+            existing().email.lower() != currentRootAdminEmail() &&
+            existing().role != 'admin' &&
+            incoming().role in ['manager', 'staff', 'pending'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'phoneNumber', 'avatarUrl', 'syncEmail', 'birthDate', 'gender', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'phoneNumber', 'avatarUrl', 'syncEmail', 'birthDate', 'gender', 'updatedAt'])) ||
+          (isOwner(userId) &&
+            existing().role == 'pending' &&
+            existing().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())) &&
+            get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.isActive == true &&
+            incoming().role == get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.role &&
+            incoming().permissions == get(/databases/$(database)/documents/emailInvites/$(emailInviteDocId())).data.permissions &&
+            incoming().isActive == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'avatarUrl', 'syncEmail', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && existing().email.lower() != currentRootAdminEmail();
+    }
+
+    // 2. Admin Markers
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) &&
+        isValidAdminMarker(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().uid == userId &&
+        incoming().grantedBy == request.auth.uid && (
+          (isBootstrappedAdmin() && request.auth.uid == userId) ||
+          isBootstrappedAdmin()
+        );
+      allow update: if isValidId(userId) &&
+        isBootstrappedAdmin() &&
+        isValidAdminMarker(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedBy == existing().grantedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if isValidId(userId) && (
+        (isBootstrappedAdmin() && userId != request.auth.uid) ||
+        (isOwner(userId) && !isBootstrappedAdmin())
+      );
+    }
+
+    // 3. Email Invites (RBAC Pre-authorization)
+    match /emailInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerifiedUser() && (
+        isAdmin() ||
+        hasModulePerm('rbac', ['manage']) ||
+        (resource == null && inviteId == emailInviteDocId()) ||
+        (resource != null && existing().email.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.email == request.auth.token.email.lower() ||
+          resource.data.email.lower() == request.auth.token.email.lower() ||
+          request.auth.uid in resource.data.adminUids
+        )
+      );
+      allow create: if isValidId(inviteId) &&
+        hasModulePerm('rbac', ['manage']) &&
+        isValidEmailInvite(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(inviteId) &&
+        hasModulePerm('rbac', ['manage']) &&
+        isValidEmailInvite(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'permissions', 'adminUids', 'updatedAt']);
+      allow delete: if isValidId(inviteId) && hasModulePerm('rbac', ['manage']);
+    }
+
+    // 4. Staff Directory (Non-PII)
+    match /staffDirectory/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isActiveMember());
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.uid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidStaffDirectory(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdBy == request.auth.uid && (
+          isAdmin() ||
+          (hasModulePerm('rbac', ['manage']) && incoming().role in ['manager', 'staff']) ||
+          (isOwner(userId) && isActiveMember())
+        );
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidStaffDirectory(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().uid == existing().uid && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'memberUids', 'avatarUrl', 'updatedAt'])) ||
+          (hasModulePerm('rbac', ['manage']) && existing().role != 'admin' && incoming().role in ['manager', 'staff'] && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'role', 'isActive', 'memberUids', 'avatarUrl', 'updatedAt'])) ||
+          (isOwner(userId) && isActiveMember() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'position', 'avatarUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 5. Workspace Meta
+    match /workspaceMeta/{metaId} {
+      allow get: if isValidId(metaId) && isVerifiedUser() && (
+        isActiveMember() ||
+        request.auth.token.email.lower() == defaultRootAdminEmail() ||
+        (resource != null &&
+          ('rootAdminEmail' in existing()) &&
+          existing().rootAdminEmail is string &&
+          existing().rootAdminEmail.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isVerifiedUser() && (
+        request.auth.uid in resource.data.memberUids ||
+        request.auth.token.email.lower() == defaultRootAdminEmail() ||
+        (('rootAdminEmail' in resource.data) &&
+          resource.data.rootAdminEmail is string &&
+          resource.data.rootAdminEmail.lower() == request.auth.token.email.lower())
+      );
+      allow create: if isValidId(metaId) &&
+        isAdmin() &&
+        isValidWorkspaceMeta(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().updatedBy == request.auth.uid && (
+          !('rootAdminEmail' in incoming()) ||
+          incoming().rootAdminEmail.lower() == defaultRootAdminEmail() ||
+          isBootstrappedAdmin()
+        );
+      allow update: if isValidId(metaId) &&
+        isValidWorkspaceMeta(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'adminUids', 'rootAdminEmail', 'updatedBy', 'updatedAt']) && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['rootAdminEmail']) ||
+              isBootstrappedAdmin()
+            )
+          ) ||
+          (
+            isActiveMember() &&
+            metaId == 'main' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedBy', 'updatedAt']) &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().memberUids.size() <= existing().memberUids.size() + 1 &&
+            request.auth.uid in incoming().memberUids
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 6. Shift Registrations
+    match /shiftRegistrations/{regId} {
+      allow get: if isValidId(regId) && (
+        hasModulePerm('schedule', ['view', 'edit', 'manage']) ||
+        (isActiveMember() && existing().staffUid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(regId) &&
+        hasModulePerm('schedule', ['view', 'edit', 'manage']) &&
+        isValidShiftRegistration(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        (incoming().staffUid == request.auth.uid || hasModulePerm('schedule', ['manage'])) &&
+        incoming().status == 'pending';
+      allow update: if isValidId(regId) &&
+        isValidShiftRegistration(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().staffUid == existing().staffUid && (
+          (hasModulePerm('schedule', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'date', 'shiftType', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('schedule', ['view', 'edit', 'manage']) &&
+            existing().staffUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['date', 'shiftType', 'note', 'updatedAt']))
+        );
+      allow delete: if isValidId(regId) && (
+        hasModulePerm('schedule', ['manage']) ||
+        (hasModulePerm('schedule', ['view', 'edit', 'manage']) && existing().staffUid == request.auth.uid && existing().status == 'pending')
+      );
+    }
+
+    // 7. Official Work Schedules
+    match /workSchedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && (
+        hasModulePerm('schedule', ['view', 'edit', 'manage']) ||
+        hasModulePerm('attendance', ['view', 'edit', 'manage']) ||
+        (isActiveMember() && existing().staffUid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(scheduleId) &&
+        hasModulePerm('schedule', ['manage', 'edit']) &&
+        isValidWorkSchedule(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(scheduleId) &&
+        hasModulePerm('schedule', ['manage', 'edit']) &&
+        isValidWorkSchedule(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'staffName', 'department', 'date', 'shiftType', 'startTime', 'endTime', 'isPublished', 'note', 'isTrucDam', 'memberUids', 'updatedAt']);
+      allow delete: if isValidId(scheduleId) && hasModulePerm('schedule', ['manage']);
+    }
+
+    // 8. Attendance Logs
+    match /attendanceLogs/{logId} {
+      allow get: if isValidId(logId) && (
+        hasModulePerm('attendance', ['view', 'edit', 'manage']) ||
+        (isActiveMember() && existing().staffUid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(logId) &&
+        isActiveMember() &&
+        isValidAttendanceLog(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        (incoming().staffUid == request.auth.uid || hasModulePerm('attendance', ['edit', 'manage'])) &&
+        (incoming().scheduleId == 'unscheduled' ||
+          exists(/databases/$(database)/documents/workSchedules/$(incoming().scheduleId)));
+      allow update: if isValidId(logId) &&
+        isValidAttendanceLog(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().scheduleId == existing().scheduleId &&
+        incoming().staffUid == existing().staffUid && (
+          (hasModulePerm('attendance', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkInTime', 'checkOutTime', 'workedMinutes', 'status', 'note', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('attendance', ['edit']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkInTime', 'checkOutTime', 'workedMinutes', 'status', 'note', 'updatedAt']) &&
+            (existing().status != 'completed' || (incoming().status == 'completed' && incoming().checkOutTime.size() > 0))) ||
+          (isActiveMember() &&
+            existing().staffUid == request.auth.uid &&
+            existing().status == 'checked_in' &&
+            existing().checkOutTime == '' &&
+            incoming().status in ['on_time', 'completed'] &&
+            incoming().checkOutTime.size() > 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'workedMinutes', 'status', 'note', 'updatedAt'])) ||
+          (isActiveMember() &&
+            existing().staffUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']))
+        );
+      allow delete: if isValidId(logId) && hasModulePerm('attendance', ['edit', 'manage']);
+    }
+
+    // 9. Operational Plans
+    match /operationalPlans/{planId} {
+      allow get: if isValidId(planId) && hasModulePerm('plans', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          resource.data.assigneeUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(planId) &&
+        hasModulePerm('plans', ['edit', 'manage']) &&
+        isValidOperationalPlan(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(planId) &&
+        isValidOperationalPlan(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('plans', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'department', 'assigneeUid', 'assigneeName', 'startDate', 'dueDate', 'priority', 'progress', 'status', 'kpiTarget', 'kpiActual', 'milestones', 'notes', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('plans', ['edit']) &&
+            !(existing().status in ['completed', 'cancelled']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'status', 'kpiActual', 'milestones', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(planId) && hasModulePerm('plans', ['manage']);
+    }
+
+    // 10. Barcode Batches
+    match /barcodeBatches/{batchId} {
+      allow get: if isValidId(batchId) && hasModulePerm('barcode', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(batchId) &&
+        hasModulePerm('barcode', ['edit', 'manage']) &&
+        isValidBarcodeBatch(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(batchId) &&
+        isValidBarcodeBatch(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('barcode', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['batchCode', 'productCode', 'barcode', 'barcodeFormat', 'productName', 'category', 'unit', 'quantity', 'mfgDate', 'expDate', 'supplierName', 'scanCount', 'notes', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('barcode', ['edit']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['scanCount', 'quantity', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(batchId) && hasModulePerm('barcode', ['manage']);
+    }
+
+    // 11. Return Cases
+    match /returnCases/{caseId} {
+      allow get: if isValidId(caseId) && hasModulePerm('returns', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(caseId) &&
+        hasModulePerm('returns', ['edit', 'manage']) &&
+        isValidReturnCase(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(caseId) &&
+        isValidReturnCase(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('returns', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'staffName', 'supplierName', 'productContent', 'returnPolicyDetail', 'status', 'reportDate', 'processingTime', 'notes', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('returns', ['edit']) &&
+            !(existing().status in ['completed', 'rejected']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'staffName', 'supplierName', 'productContent', 'returnPolicyDetail', 'status', 'reportDate', 'processingTime', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(caseId) && hasModulePerm('returns', ['manage']);
+    }
+
+    // 12. Promotions
+    match /promotions/{promoId} {
+      allow get: if isValidId(promoId) && hasModulePerm('promotions', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(promoId) &&
+        hasModulePerm('promotions', ['edit', 'manage']) &&
+        isValidPromotionItem(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(promoId) &&
+        isValidPromotionItem(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('promotions', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'assigneeUid', 'assigneeName', 'campaignName', 'startDate', 'endDate', 'productCode', 'barcode', 'productName', 'unit', 'expiryDate', 'proposedQty', 'actualQty', 'discountPercent', 'sellingPrice', 'promoPrice', 'notes', 'isParallelPromo', 'status', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('promotions', ['edit']) &&
+            existing().status != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'assigneeUid', 'assigneeName', 'productCode', 'barcode', 'productName', 'unit', 'expiryDate', 'proposedQty', 'actualQty', 'discountPercent', 'sellingPrice', 'promoPrice', 'notes', 'isParallelPromo', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(promoId) && hasModulePerm('promotions', ['manage']);
+    }
+
+    // 13. Expiry Items
+    match /expiryItems/{itemId} {
+      allow get: if isValidId(itemId) && hasModulePerm('expiry', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(itemId) &&
+        hasModulePerm('expiry', ['edit', 'manage']) &&
+        isValidExpiryItem(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(itemId) &&
+        isValidExpiryItem(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('expiry', ['manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'systemSupplierName', 'productCode', 'barcode', 'productName', 'category', 'batchCode', 'unit', 'quantity', 'mfgDate', 'expiryDate', 'supplierName', 'returnPolicy', 'returnStatus', 'notes', 'assigneeName', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('expiry', ['edit']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'systemSupplierName', 'productCode', 'barcode', 'productName', 'category', 'batchCode', 'unit', 'quantity', 'mfgDate', 'expiryDate', 'supplierName', 'returnPolicy', 'returnStatus', 'notes', 'assigneeName', 'updatedAt']))
+        );
+      allow delete: if isValidId(itemId) && hasModulePerm('expiry', ['manage']);
+    }
+
+    // 14. Training SOPs
+    match /trainingSops/{sopId} {
+      allow get: if isValidId(sopId) && hasModulePerm('training', ['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(sopId) &&
+        hasModulePerm('training', ['edit', 'manage']) &&
+        isValidTrainingSop(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(sopId) &&
+        isValidTrainingSop(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (hasModulePerm('training', ['manage', 'edit']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetRole', 'summary', 'steps', 'keyNotes', 'referenceUrl', 'acknowledgedUids', 'isPublished', 'memberUids', 'updatedAt'])) ||
+          (hasModulePerm('training', ['view', 'edit', 'manage']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedUids', 'updatedAt']) &&
+            incoming().acknowledgedUids.hasAll(existing().acknowledgedUids) &&
+            request.auth.uid in incoming().acknowledgedUids)
+        );
+      allow delete: if isValidId(sopId) && hasModulePerm('training', ['manage']);
+    }
+
+    // 15. Schedule Matrix Config (Workspace-wide staff order & visibility)
+    match /scheduleConfigs/{configId} {
+      allow get: if isValidId(configId) && (
+        hasModulePerm('schedule', ['view', 'edit', 'manage']) ||
+        isActiveMember()
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(configId) &&
+        hasModulePerm('schedule', ['manage', 'edit']) &&
+        isValidScheduleConfig(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid;
+      allow update: if isValidId(configId) &&
+        isValidScheduleConfig(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (
+            hasModulePerm('schedule', ['manage', 'edit']) &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortMode', 'customOrder', 'hiddenUids', 'memberUids', 'updatedBy', 'updatedByName', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(configId) && hasModulePerm('schedule', ['manage']);
+    }
+
+    // 16. Customer Feedback Trackers (Non-sensitive summary visible to all active members)
+    match /customerFeedbackTrackers/{trackerId} {
+      allow get: if isValidId(trackerId) && isActiveMember();
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(trackerId) &&
+        isActiveMember() &&
+        isValidCustomerFeedbackTracker(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().staffUid == request.auth.uid &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(trackerId) &&
+        isAdmin() &&
+        isValidCustomerFeedbackTracker(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+      allow delete: if isValidId(trackerId) && hasModulePerm('feedback', ['manage']);
+    }
+
+    // 17. Customer Feedback Details (Content & Product Images strictly restricted to manage permission)
+    match /customerFeedbacks/{feedbackId} {
+      allow get: if isValidId(feedbackId) && (
+        hasModulePerm('feedback', ['manage']) ||
+        (isActiveMember() && existing().staffUid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        hasModulePerm('feedback', ['manage']) && (
+          resource.data.staffUid == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(feedbackId) &&
+        isActiveMember() &&
+        isValidCustomerFeedback(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().staffUid == request.auth.uid &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'new' &&
+        incoming().managerNote == '';
+      allow update: if isValidId(feedbackId) &&
+        hasModulePerm('feedback', ['manage']) &&
+        isValidCustomerFeedback(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'managerNote', 'memberUids', 'updatedAt']);
+      allow delete: if isValidId(feedbackId) && hasModulePerm('feedback', ['manage']);
+    }
+
+    // 18. Return Update Notices (Shared latest update timestamp notification for Returns table)
+    match /returnUpdateNotices/{noticeId} {
+      allow get: if isValidId(noticeId) && (
+        hasModulePerm('returns', ['view', 'edit', 'manage']) ||
+        isActiveMember()
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(noticeId) &&
+        hasModulePerm('returns', ['edit', 'manage']) &&
+        isValidReturnUpdateNotice(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedByUid == request.auth.uid;
+      allow update: if isValidId(noticeId) &&
+        isValidReturnUpdateNotice(incoming()) &&
+        isValidUpdatedTimestamps() && (
+          (
+            hasModulePerm('returns', ['edit', 'manage']) &&
+            incoming().updatedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['updatedByUid', 'updatedByName', 'memberUids', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(noticeId) && hasModulePerm('returns', ['manage']);
+    }
+
+    // 19. Data Warehouse - Catalog Products
+    match /catalogProducts/{productId} {
+      allow get: if isValidId(productId) && hasWarehousePerm(['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(productId) &&
+        hasWarehousePerm(['edit', 'manage']) &&
+        isValidCatalogProduct(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(productId) &&
+        hasWarehousePerm(['edit', 'manage']) &&
+        isValidCatalogProduct(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'productCode', 'barcode', 'productName', 'unit', 'sellingPrice', 'supplierName', 'memberUids', 'updatedAt']);
+      allow delete: if isValidId(productId) && hasWarehousePerm(['manage']);
+    }
+
+    // 20. Data Warehouse - Supplier Return Policies
+    match /supplierPolicies/{policyId} {
+      allow get: if isValidId(policyId) && hasWarehousePerm(['view', 'edit', 'manage']);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.memberUids
+        )
+      );
+      allow create: if isValidId(policyId) &&
+        hasWarehousePerm(['edit', 'manage']) &&
+        isValidSupplierPolicy(incoming()) &&
+        isValidCreatedTimestamps(incoming()) &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(policyId) &&
+        hasWarehousePerm(['edit', 'manage']) &&
+        isValidSupplierPolicy(incoming()) &&
+        isValidUpdatedTimestamps() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['stt', 'category', 'supplierName', 'systemSupplierName', 'productName', 'returnPolicy', 'memberUids', 'updatedAt']);
+      allow delete: if isValidId(policyId) && hasWarehousePerm(['manage']);
+    }
+  }
+}
